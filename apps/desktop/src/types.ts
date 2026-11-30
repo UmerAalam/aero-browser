@@ -1,4 +1,6 @@
 export type BrowserPanel = "home" | "history" | "bookmarks" | "themes" | "settings";
+export type BrowserLayoutMode = "full-view" | "top-url" | "sidebar-url";
+export type BrowserTheme = "light" | "dark";
 
 export interface BrowserTab {
   id: string;
