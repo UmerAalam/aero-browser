@@ -1,0 +1,34 @@
+# Dependencies
+node_modules/
+.pnpm/
+
+# Build outputs
+dist/
+dist-client/
+dist-server/
+.turbo/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/
+src-tauri/.gitignore
+
+# Environment
+.env
+.env.local
+.env.*.local

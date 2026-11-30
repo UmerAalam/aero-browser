@@ -1,0 +1,13 @@
+{
+  "name": "aero-browser",
+  "private": true,
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "tauri": "cargo tauri"
+  },
+  "devDependencies": {
+    "turbo": "^2.4.2"
+  }
+}
