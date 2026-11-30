@@ -15,9 +15,25 @@ use crate::storage::{Bookmark, BrowserRepository, HistoryEntry, SqliteBrowserRep
 
 const CHROME_LABEL: &str = "main";
 const SIDEBAR_WIDTH: f64 = 216.0;
-const PAGE_TOP_WITH_HORIZONTAL_TABS: f64 = 144.0;
-const PAGE_TOP_WITHOUT_HORIZONTAL_TABS: f64 = 101.0;
+const COLLAPSED_SIDEBAR_WIDTH: f64 = 64.0;
+const TOP_URL_HEIGHT_WITH_HORIZONTAL_TABS: f64 = 106.0;
+const TOP_URL_HEIGHT_WITHOUT_HORIZONTAL_TABS: f64 = 63.0;
+const SIDEBAR_URL_HEIGHT_WITH_HORIZONTAL_TABS: f64 = 54.0;
 const SPLIT_GUTTER: f64 = 8.0;
+const FULL_VIEW_SHORTCUT_SCRIPT: &str = r#"(() => {
+    if (window.__aeroFullViewHandler) {
+        window.__aeroFullView = true;
+        return;
+    }
+    window.__aeroFullView = true;
+    window.__aeroFullViewHandler = (event) => {
+        if (window.__aeroFullView && event.key === "Escape") {
+            event.preventDefault();
+            window.location.href = "aero-internal://exit-full-view";
+        }
+    };
+    window.addEventListener("keydown", window.__aeroFullViewHandler, true);
+})()"#;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -26,14 +42,6 @@ pub struct Tab {
     pub title: String,
     pub url: String,
     pub active: bool,
-}
-
-fn page_top(show_horizontal_tabs: bool) -> f64 {
-    if show_horizontal_tabs {
-        PAGE_TOP_WITH_HORIZONTAL_TABS
-    } else {
-        PAGE_TOP_WITHOUT_HORIZONTAL_TABS
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -46,12 +54,21 @@ pub enum BrowserPanel {
     Settings,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BrowserLayoutMode {
+    FullView,
+    TopUrl,
+    SidebarUrl,
+}
+
 struct BrowserData {
     tabs: Vec<Tab>,
     active_id: Option<String>,
     split_pair: Option<(String, String)>,
     panel: BrowserPanel,
     show_horizontal_tabs: bool,
+    layout_mode: BrowserLayoutMode,
+    sidebar_collapsed: bool,
 }
 
 pub struct BrowserState {
@@ -69,6 +86,8 @@ impl BrowserState {
                 split_pair: None,
                 panel: BrowserPanel::Home,
                 show_horizontal_tabs: false,
+                layout_mode: BrowserLayoutMode::TopUrl,
+                sidebar_collapsed: false,
             }),
             next_tab_id: AtomicU64::new(1),
             repository,
@@ -106,7 +125,7 @@ impl BrowserState {
     }
 
     fn layout_webviews(&self, app: &AppHandle, width: f64, height: f64) -> Result<(), String> {
-        let (tabs, active_id, split_pair, panel, show_horizontal_tabs) = {
+        let (tabs, active_id, split_pair, panel, page_origin) = {
             let data = self
                 .data
                 .lock()
@@ -116,12 +135,16 @@ impl BrowserState {
                 data.active_id.clone(),
                 data.split_pair.clone(),
                 data.panel.clone(),
-                data.show_horizontal_tabs,
+                page_origin(
+                    data.layout_mode,
+                    data.sidebar_collapsed,
+                    data.show_horizontal_tabs,
+                ),
             )
         };
-        let page_top = page_top(show_horizontal_tabs);
-        let full_bounds = page_bounds(SIDEBAR_WIDTH, page_top, width, height)?;
-        let [(left_x, pane_width), (right_x, _)] = split_geometry(width);
+        let (page_left, page_top) = page_origin;
+        let full_bounds = page_bounds(page_left, page_top, width - page_left, height)?;
+        let [(left_x, pane_width), (right_x, _)] = split_geometry(width, page_left);
         let left_bounds = page_bounds(left_x, page_top, pane_width, height)?;
         let right_bounds = page_bounds(right_x, page_top, pane_width, height)?;
 
@@ -185,6 +208,61 @@ impl BrowserState {
         }
         self.layout_for_window(app, window)?;
         Ok(enabled)
+    }
+
+    fn set_browser_layout(
+        &self,
+        app: &AppHandle,
+        window: &Window,
+        mode: BrowserLayoutMode,
+        sidebar_collapsed: bool,
+    ) -> Result<(), String> {
+        {
+            let mut data = self
+                .data
+                .lock()
+                .map_err(|_| "The browser tab state is unavailable.".to_owned())?;
+            data.layout_mode = mode;
+            data.sidebar_collapsed = sidebar_collapsed;
+            if mode == BrowserLayoutMode::FullView {
+                data.panel = BrowserPanel::Home;
+            }
+        }
+        self.layout_for_window(app, window)?;
+
+        if let Some(active_id) = self
+            .data
+            .lock()
+            .map_err(|_| "The browser tab state is unavailable.".to_owned())?
+            .active_id
+            .clone()
+        {
+            if let Some(view) = app.get_webview(&page_label(&active_id)) {
+                let script = if mode == BrowserLayoutMode::FullView {
+                    FULL_VIEW_SHORTCUT_SCRIPT
+                } else {
+                    "window.__aeroFullView = false;"
+                };
+                view.eval(script).map_err(|error| {
+                    format!("Could not update full-view keyboard controls: {error}")
+                })?;
+            }
+        }
+        Ok(())
+    }
+
+    fn exit_full_view(&self, app: &AppHandle) -> Result<(), String> {
+        let sidebar_collapsed = self
+            .data
+            .lock()
+            .map_err(|_| "The browser tab state is unavailable.".to_owned())?
+            .sidebar_collapsed;
+        let window = app
+            .get_window("main")
+            .ok_or_else(|| "The browser window is unavailable.".to_owned())?;
+        self.set_browser_layout(app, &window, BrowserLayoutMode::TopUrl, sidebar_collapsed)?;
+        app.emit_to(CHROME_LABEL, "browser://layout-mode-changed", "top-url")
+            .map_err(|error| format!("Could not restore the browser controls: {error}"))
     }
 
     fn toggle_split_view(&self, app: &AppHandle, window: &Window) -> Result<bool, String> {
@@ -262,6 +340,17 @@ impl BrowserState {
         let title_id = id.clone();
         let builder = WebviewBuilder::new(label.clone(), tauri::WebviewUrl::External(url.clone()))
             .on_navigation(move |next_url| {
+                if next_url.scheme() == "aero-internal"
+                    && next_url.host_str() == Some("exit-full-view")
+                {
+                    if let Err(error) = navigation_app
+                        .state::<BrowserState>()
+                        .exit_full_view(&navigation_app)
+                    {
+                        report_error(&navigation_app, error);
+                    }
+                    return false;
+                }
                 if !is_allowed_page_url(next_url) {
                     return false;
                 }
@@ -277,7 +366,7 @@ impl BrowserState {
                 }
                 true
             })
-            .on_page_load(move |_, payload| {
+            .on_page_load(move |webview, payload| {
                 if payload.event() != PageLoadEvent::Finished
                     || payload.url().as_str() == "about:blank"
                 {
@@ -294,6 +383,22 @@ impl BrowserState {
                 } else {
                     state.publish_tabs(&load_app);
                 }
+                let full_view = match state.data.lock() {
+                    Ok(data) => data.layout_mode == BrowserLayoutMode::FullView,
+                    Err(_) => {
+                        report_error(
+                            &load_app,
+                            "The browser tab state is unavailable.".to_owned(),
+                        );
+                        false
+                    }
+                };
+                if full_view && let Err(error) = webview.eval(FULL_VIEW_SHORTCUT_SCRIPT) {
+                    report_error(
+                        &load_app,
+                        format!("Could not enable the full-view Escape shortcut: {error}"),
+                    );
+                }
             })
             .on_document_title_changed(move |_, title| {
                 let state = title_app.state::<BrowserState>();
@@ -304,14 +409,18 @@ impl BrowserState {
                 }
             });
 
-        let page_top = {
+        let page_origin = {
             let data = self
                 .data
                 .lock()
                 .map_err(|_| "The browser tab state is unavailable.".to_owned())?;
-            page_top(data.show_horizontal_tabs)
+            page_origin(
+                data.layout_mode,
+                data.sidebar_collapsed,
+                data.show_horizontal_tabs,
+            )
         };
-        let (position, size) = page_geometry(window, page_top)?;
+        let (position, size) = page_geometry(window, page_origin)?;
         let webview = match window.add_child(builder, position, size) {
             Ok(webview) => webview,
             Err(error) => {
@@ -605,7 +714,7 @@ fn resize_page_views(app: &AppHandle, width: f64, height: f64) -> Result<(), Str
 
 fn page_geometry(
     window: &Window,
-    page_top: f64,
+    origin: (f64, f64),
 ) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let logical_size = window
         .inner_size()
@@ -615,10 +724,11 @@ fn page_geometry(
                 .scale_factor()
                 .map_err(|error| format!("Could not read the window scale: {error}"))?,
         );
+    let (page_left, page_top) = origin;
     Ok((
-        LogicalPosition::new(SIDEBAR_WIDTH, page_top),
+        LogicalPosition::new(page_left, page_top),
         LogicalSize::new(
-            (logical_size.width - SIDEBAR_WIDTH).max(1.0),
+            (logical_size.width - page_left).max(1.0),
             (logical_size.height - page_top).max(1.0),
         ),
     ))
@@ -633,11 +743,41 @@ fn page_bounds(x: f64, y: f64, width: f64, height: f64) -> Result<Rect, String> 
     })
 }
 
-fn split_geometry(width: f64) -> [(f64, f64); 2] {
-    let pane_width = ((width - SIDEBAR_WIDTH - SPLIT_GUTTER) / 2.0).max(1.0);
+fn page_origin(
+    mode: BrowserLayoutMode,
+    sidebar_collapsed: bool,
+    show_horizontal_tabs: bool,
+) -> (f64, f64) {
+    match mode {
+        BrowserLayoutMode::FullView => (0.0, 0.0),
+        BrowserLayoutMode::TopUrl => (
+            SIDEBAR_WIDTH,
+            if show_horizontal_tabs {
+                TOP_URL_HEIGHT_WITH_HORIZONTAL_TABS
+            } else {
+                TOP_URL_HEIGHT_WITHOUT_HORIZONTAL_TABS
+            },
+        ),
+        BrowserLayoutMode::SidebarUrl => (
+            if sidebar_collapsed {
+                COLLAPSED_SIDEBAR_WIDTH
+            } else {
+                SIDEBAR_WIDTH
+            },
+            if show_horizontal_tabs {
+                SIDEBAR_URL_HEIGHT_WITH_HORIZONTAL_TABS
+            } else {
+                0.0
+            },
+        ),
+    }
+}
+
+fn split_geometry(width: f64, page_left: f64) -> [(f64, f64); 2] {
+    let pane_width = ((width - page_left - SPLIT_GUTTER) / 2.0).max(1.0);
     [
-        (SIDEBAR_WIDTH, pane_width),
-        (SIDEBAR_WIDTH + pane_width + SPLIT_GUTTER, pane_width),
+        (page_left, pane_width),
+        (page_left + pane_width + SPLIT_GUTTER, pane_width),
     ]
 }
 
@@ -946,14 +1086,57 @@ pub fn set_horizontal_tabs(
     state.set_horizontal_tabs(&app, &window, enabled)
 }
 
+#[tauri::command]
+pub fn set_browser_layout(
+    caller: Webview,
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    mode: String,
+    sidebar_collapsed: bool,
+) -> Result<(), String> {
+    require_chrome(&caller)?;
+    let mode = match mode.as_str() {
+        "full-view" => BrowserLayoutMode::FullView,
+        "top-url" => BrowserLayoutMode::TopUrl,
+        "sidebar-url" => BrowserLayoutMode::SidebarUrl,
+        _ => return Err("That browser layout is not available.".to_owned()),
+    };
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "The browser window is unavailable.".to_owned())?;
+    state.set_browser_layout(&app, &window, mode, sidebar_collapsed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn horizontal_tab_visibility_reserves_only_the_needed_chrome_height() {
-        assert_eq!(page_top(false), 101.0);
-        assert_eq!(page_top(true), 144.0);
+    fn browser_layouts_place_content_after_only_the_visible_chrome() {
+        assert_eq!(
+            page_origin(BrowserLayoutMode::FullView, false, false),
+            (0.0, 0.0)
+        );
+        assert_eq!(
+            page_origin(BrowserLayoutMode::TopUrl, false, false),
+            (SIDEBAR_WIDTH, TOP_URL_HEIGHT_WITHOUT_HORIZONTAL_TABS)
+        );
+        assert_eq!(
+            page_origin(BrowserLayoutMode::TopUrl, false, true),
+            (SIDEBAR_WIDTH, TOP_URL_HEIGHT_WITH_HORIZONTAL_TABS)
+        );
+        assert_eq!(
+            page_origin(BrowserLayoutMode::SidebarUrl, false, false),
+            (SIDEBAR_WIDTH, 0.0)
+        );
+        assert_eq!(
+            page_origin(BrowserLayoutMode::SidebarUrl, true, false),
+            (COLLAPSED_SIDEBAR_WIDTH, 0.0)
+        );
+        assert_eq!(
+            page_origin(BrowserLayoutMode::SidebarUrl, false, true),
+            (SIDEBAR_WIDTH, SIDEBAR_URL_HEIGHT_WITH_HORIZONTAL_TABS)
+        );
     }
 
     #[test]
@@ -1014,7 +1197,7 @@ mod tests {
 
     #[test]
     fn split_geometry_places_equal_native_panes_after_the_sidebar() {
-        let [(left_x, left_width), (right_x, right_width)] = split_geometry(1280.0);
+        let [(left_x, left_width), (right_x, right_width)] = split_geometry(1280.0, SIDEBAR_WIDTH);
         assert_eq!(left_x, SIDEBAR_WIDTH);
         assert_eq!(left_width, right_width);
         assert_eq!(right_x, left_x + left_width + SPLIT_GUTTER);

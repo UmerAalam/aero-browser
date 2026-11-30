@@ -22,7 +22,8 @@ pub fn run() {
             browser::remove_bookmark,
             browser::toggle_split_view,
             browser::is_split_view,
-            browser::set_horizontal_tabs
+            browser::set_horizontal_tabs,
+            browser::set_browser_layout
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
