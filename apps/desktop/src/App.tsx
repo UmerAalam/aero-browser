@@ -109,7 +109,11 @@ function Favicon({ url }: { url: string }) {
 
 export default function App() {
   const dispatch = useDispatch<AppDispatch>();
-  const { tabs, panel, history, bookmarks, error } = useSelector((state: RootState) => state);
+  const tabs = useSelector((state: RootState) => state.tabs);
+  const panel = useSelector((state: RootState) => state.panel);
+  const history = useSelector((state: RootState) => state.history);
+  const bookmarks = useSelector((state: RootState) => state.bookmarks);
+  const error = useSelector((state: RootState) => state.error);
   const [layoutMode, setLayoutMode] = useState<BrowserLayoutMode>("top-url");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [showHorizontalTabs, setShowHorizontalTabs] = useState(storedHorizontalTabs);
