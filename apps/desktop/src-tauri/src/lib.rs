@@ -1,14 +1,28 @@
-// Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
-#[tauri::command]
-fn greet(name: &str) -> String {
-    format!("Hello, {}! You've been greeted from Rust!", name)
-}
+mod browser;
+mod storage;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![greet])
+        .setup(|app| browser::initialize(app))
+        .invoke_handler(tauri::generate_handler![
+            browser::list_tabs,
+            browser::create_tab,
+            browser::activate_tab,
+            browser::close_tab,
+            browser::navigate,
+            browser::go_back,
+            browser::go_forward,
+            browser::reload,
+            browser::open_panel,
+            browser::close_panel,
+            browser::list_history,
+            browser::list_bookmarks,
+            browser::add_bookmark,
+            browser::remove_bookmark,
+            browser::toggle_split_view,
+            browser::is_split_view
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }
