@@ -14,6 +14,7 @@ import {
   Globe2,
   LayoutPanelTop,
   Moon,
+  Palette,
   Plus,
   RotateCw,
   Search,
@@ -71,6 +72,9 @@ function App() {
     const savedTheme = window.localStorage.getItem("aero-theme");
     return savedTheme === "dark" ? "dark" : "light";
   });
+  const [showHorizontalTabs, setShowHorizontalTabs] = useState(
+    () => window.localStorage.getItem("aero-show-horizontal-tabs") === "true",
+  );
   const addressRef = useRef<HTMLInputElement>(null);
   const activeTab = tabs.find((tab) => tab.active);
   const isBookmarked = useMemo(
@@ -131,6 +135,17 @@ function App() {
     document.documentElement.dataset.theme = theme;
     window.localStorage.setItem("aero-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      "aero-show-horizontal-tabs",
+      String(showHorizontalTabs),
+    );
+    if (!isTauri()) return;
+    void invoke("set_horizontal_tabs", { enabled: showHorizontalTabs }).catch(
+      (error: unknown) => dispatch(setError(messageFrom(error))),
+    );
+  }, [dispatch, showHorizontalTabs]);
 
   useEffect(() => {
     function onKeyDown(event: KeyboardEvent) {
@@ -272,7 +287,11 @@ function App() {
   const savedItems = renderSavedItems();
 
   return (
-    <main className="browser-shell relative min-h-screen w-full" data-theme={theme}>
+    <main
+      className="browser-shell relative min-h-screen w-full"
+      data-horizontal-tabs={showHorizontalTabs ? "true" : "false"}
+      data-theme={theme}
+    >
       <aside className="sidebar">
         <a aria-label="Aero Browser home" className="sidebar-brand" href="#" onClick={(event) => event.preventDefault()}>
           <span className="brand-mark"><Waves size={17} strokeWidth={2.2} /></span>
@@ -328,7 +347,10 @@ function App() {
             <Bookmark size={16} /><span>Bookmarks</span>
           </button>
           <button className={`sidebar-link${panel === "themes" ? " selected" : ""}`} onClick={() => void showPanel("themes")} type="button">
-            <Settings2 size={16} /><span>Themes</span>
+            <Palette size={16} /><span>Themes</span>
+          </button>
+          <button className={`sidebar-link${panel === "settings" ? " selected" : ""}`} onClick={() => void showPanel("settings")} type="button">
+            <Settings2 size={16} /><span>Settings</span>
           </button>
           <div className="theme-quick-switch">
             <button aria-label="Use light theme" className={theme === "light" ? "selected" : ""} onClick={() => setTheme("light")} type="button"><Sun size={15} /></button>
@@ -338,37 +360,39 @@ function App() {
         </div>
       </aside>
       <div className="chrome">
-        <div className="tab-row">
-          <div className="tab-strip">
-            {tabs.map((tab) => (
-              <motion.div
-                animate={{ opacity: 1, y: 0 }}
-                className={`browser-tab${tab.active ? " selected" : ""}`}
-                initial={{ opacity: 0, y: 4 }}
-                key={tab.id}
-                layout
-                onClick={() => void selectTab(tab.id)}
-                role="tab"
-                aria-selected={tab.active}
-              >
-                <Globe2 className="tab-favicon" size={14} />
-                <span className="tab-title">{tab.title || "New tab"}</span>
-                <button
-                  aria-label={`Close ${tab.title || "tab"}`}
-                  className="tab-close"
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    void closeTab(tab.id);
-                  }}
-                  type="button"
+        {showHorizontalTabs && (
+          <div className="tab-row">
+            <div className="tab-strip">
+              {tabs.map((tab) => (
+                <motion.div
+                  animate={{ opacity: 1, y: 0 }}
+                  className={`browser-tab${tab.active ? " selected" : ""}`}
+                  initial={{ opacity: 0, y: 4 }}
+                  key={tab.id}
+                  layout
+                  onClick={() => void selectTab(tab.id)}
+                  role="tab"
+                  aria-selected={tab.active}
                 >
-                  <X size={13} />
-                </button>
-              </motion.div>
-            ))}
+                  <Globe2 className="tab-favicon" size={14} />
+                  <span className="tab-title">{tab.title || "New tab"}</span>
+                  <button
+                    aria-label={`Close ${tab.title || "tab"}`}
+                    className="tab-close"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void closeTab(tab.id);
+                    }}
+                    type="button"
+                  >
+                    <X size={13} />
+                  </button>
+                </motion.div>
+              ))}
+            </div>
+            <IconButton icon={Plus} label="New tab" onClick={() => void createTab()} />
           </div>
-          <IconButton icon={Plus} label="New tab" onClick={() => void createTab()} />
-        </div>
+        )}
 
         <div className="toolbar">
           <div className="navigation-actions">
@@ -433,7 +457,35 @@ function App() {
       </div>
 
       <AnimatePresence mode="wait">
-        {panel === "themes" ? (
+        {panel === "settings" ? (
+          <motion.section
+            animate={{ opacity: 1, y: 0 }}
+            className="library-panel settings-panel"
+            exit={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 8 }}
+            key="settings"
+          >
+            <div className="library-heading">
+              <div>
+                <span className="eyebrow">MAKE AERO YOURS</span>
+                <h1>Settings</h1>
+                <p>Choose which browser controls stay visible.</p>
+              </div>
+            </div>
+            <label className="settings-option">
+              <span className="settings-option-copy">
+                <strong>Show horizontal tabs</strong>
+                <span>Keep the top tab bar in addition to the vertical sidebar tabs.</span>
+              </span>
+              <input
+                checked={showHorizontalTabs}
+                className="settings-switch"
+                onChange={(event) => setShowHorizontalTabs(event.currentTarget.checked)}
+                type="checkbox"
+              />
+            </label>
+          </motion.section>
+        ) : panel === "themes" ? (
           <motion.section
             animate={{ opacity: 1, y: 0 }}
             className="library-panel themes-panel"

@@ -15,7 +15,8 @@ use crate::storage::{Bookmark, BrowserRepository, HistoryEntry, SqliteBrowserRep
 
 const CHROME_LABEL: &str = "main";
 const SIDEBAR_WIDTH: f64 = 216.0;
-const PAGE_TOP: f64 = 144.0;
+const PAGE_TOP_WITH_HORIZONTAL_TABS: f64 = 144.0;
+const PAGE_TOP_WITHOUT_HORIZONTAL_TABS: f64 = 101.0;
 const SPLIT_GUTTER: f64 = 8.0;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -27,6 +28,14 @@ pub struct Tab {
     pub active: bool,
 }
 
+fn page_top(show_horizontal_tabs: bool) -> f64 {
+    if show_horizontal_tabs {
+        PAGE_TOP_WITH_HORIZONTAL_TABS
+    } else {
+        PAGE_TOP_WITHOUT_HORIZONTAL_TABS
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum BrowserPanel {
@@ -34,6 +43,7 @@ pub enum BrowserPanel {
     History,
     Bookmarks,
     Themes,
+    Settings,
 }
 
 struct BrowserData {
@@ -41,6 +51,7 @@ struct BrowserData {
     active_id: Option<String>,
     split_pair: Option<(String, String)>,
     panel: BrowserPanel,
+    show_horizontal_tabs: bool,
 }
 
 pub struct BrowserState {
@@ -57,6 +68,7 @@ impl BrowserState {
                 active_id: None,
                 split_pair: None,
                 panel: BrowserPanel::Home,
+                show_horizontal_tabs: false,
             }),
             next_tab_id: AtomicU64::new(1),
             repository,
@@ -94,7 +106,7 @@ impl BrowserState {
     }
 
     fn layout_webviews(&self, app: &AppHandle, width: f64, height: f64) -> Result<(), String> {
-        let (tabs, active_id, split_pair, panel) = {
+        let (tabs, active_id, split_pair, panel, show_horizontal_tabs) = {
             let data = self
                 .data
                 .lock()
@@ -104,12 +116,14 @@ impl BrowserState {
                 data.active_id.clone(),
                 data.split_pair.clone(),
                 data.panel.clone(),
+                data.show_horizontal_tabs,
             )
         };
-        let full_bounds = page_bounds(SIDEBAR_WIDTH, PAGE_TOP, width, height)?;
+        let page_top = page_top(show_horizontal_tabs);
+        let full_bounds = page_bounds(SIDEBAR_WIDTH, page_top, width, height)?;
         let [(left_x, pane_width), (right_x, _)] = split_geometry(width);
-        let left_bounds = page_bounds(left_x, PAGE_TOP, pane_width, height)?;
-        let right_bounds = page_bounds(right_x, PAGE_TOP, pane_width, height)?;
+        let left_bounds = page_bounds(left_x, page_top, pane_width, height)?;
+        let right_bounds = page_bounds(right_x, page_top, pane_width, height)?;
 
         for tab in tabs {
             let Some(view) = app.get_webview(&page_label(&tab.id)) else {
@@ -154,6 +168,23 @@ impl BrowserState {
             }
         }
         Ok(())
+    }
+
+    fn set_horizontal_tabs(
+        &self,
+        app: &AppHandle,
+        window: &Window,
+        enabled: bool,
+    ) -> Result<bool, String> {
+        {
+            let mut data = self
+                .data
+                .lock()
+                .map_err(|_| "The browser tab state is unavailable.".to_owned())?;
+            data.show_horizontal_tabs = enabled;
+        }
+        self.layout_for_window(app, window)?;
+        Ok(enabled)
     }
 
     fn toggle_split_view(&self, app: &AppHandle, window: &Window) -> Result<bool, String> {
@@ -273,7 +304,14 @@ impl BrowserState {
                 }
             });
 
-        let (position, size) = page_geometry(window)?;
+        let page_top = {
+            let data = self
+                .data
+                .lock()
+                .map_err(|_| "The browser tab state is unavailable.".to_owned())?;
+            page_top(data.show_horizontal_tabs)
+        };
+        let (position, size) = page_geometry(window, page_top)?;
         let webview = match window.add_child(builder, position, size) {
             Ok(webview) => webview,
             Err(error) => {
@@ -565,7 +603,10 @@ fn resize_page_views(app: &AppHandle, width: f64, height: f64) -> Result<(), Str
         .layout_webviews(app, width, height)
 }
 
-fn page_geometry(window: &Window) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
+fn page_geometry(
+    window: &Window,
+    page_top: f64,
+) -> Result<(LogicalPosition<f64>, LogicalSize<f64>), String> {
     let logical_size = window
         .inner_size()
         .map_err(|error| format!("Could not read the browser window size: {error}"))?
@@ -575,17 +616,17 @@ fn page_geometry(window: &Window) -> Result<(LogicalPosition<f64>, LogicalSize<f
                 .map_err(|error| format!("Could not read the window scale: {error}"))?,
         );
     Ok((
-        LogicalPosition::new(SIDEBAR_WIDTH, PAGE_TOP),
+        LogicalPosition::new(SIDEBAR_WIDTH, page_top),
         LogicalSize::new(
             (logical_size.width - SIDEBAR_WIDTH).max(1.0),
-            (logical_size.height - PAGE_TOP).max(1.0),
+            (logical_size.height - page_top).max(1.0),
         ),
     ))
 }
 
 fn page_bounds(x: f64, y: f64, width: f64, height: f64) -> Result<Rect, String> {
     let position = LogicalPosition::new(x, y);
-    let size = LogicalSize::new(width.max(1.0), (height - PAGE_TOP).max(1.0));
+    let size = LogicalSize::new(width.max(1.0), (height - y).max(1.0));
     Ok(Rect {
         position: position.into(),
         size: size.into(),
@@ -811,6 +852,7 @@ pub fn open_panel(
         "history" => BrowserPanel::History,
         "bookmarks" => BrowserPanel::Bookmarks,
         "themes" => BrowserPanel::Themes,
+        "settings" => BrowserPanel::Settings,
         _ => return Err("That browser panel is not available.".to_owned()),
     };
     state.set_panel(&app, panel)
@@ -890,9 +932,29 @@ pub fn is_split_view(caller: Webview, state: State<'_, BrowserState>) -> Result<
     Ok(state.split_pair()?.is_some())
 }
 
+#[tauri::command]
+pub fn set_horizontal_tabs(
+    caller: Webview,
+    app: AppHandle,
+    state: State<'_, BrowserState>,
+    enabled: bool,
+) -> Result<bool, String> {
+    require_chrome(&caller)?;
+    let window = app
+        .get_window("main")
+        .ok_or_else(|| "The browser window is unavailable.".to_owned())?;
+    state.set_horizontal_tabs(&app, &window, enabled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn horizontal_tab_visibility_reserves_only_the_needed_chrome_height() {
+        assert_eq!(page_top(false), 101.0);
+        assert_eq!(page_top(true), 144.0);
+    }
 
     #[test]
     fn address_input_resolves_websites_and_search_terms() {

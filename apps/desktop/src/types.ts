@@ -1,4 +1,4 @@
-export type BrowserPanel = "home" | "history" | "bookmarks" | "themes";
+export type BrowserPanel = "home" | "history" | "bookmarks" | "themes" | "settings";
 
 export interface BrowserTab {
   id: string;

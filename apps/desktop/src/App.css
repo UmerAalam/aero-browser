@@ -564,6 +564,10 @@ button { color: inherit; }
 .shortcut-hint i { color: var(--text-secondary); }
 
 .home-panel, .library-panel { inset: 144px 0 0 216px; }
+.browser-shell[data-horizontal-tabs="false"] .chrome { height: 101px; }
+.browser-shell[data-horizontal-tabs="false"] .tab-row { display: none; }
+.browser-shell[data-horizontal-tabs="false"] .home-panel,
+.browser-shell[data-horizontal-tabs="false"] .library-panel { top: 101px; }
 .home-panel { background: var(--canvas-gradient); }
 .home-content h1, .library-heading h1 { color: var(--text-primary); }
 .home-content p, .library-heading p { color: var(--text-secondary); }
@@ -601,6 +605,51 @@ button { color: inherit; }
 .theme-option > svg { align-self: flex-end; color: var(--accent); margin-top: -35px; }
 .theme-note { display: flex; align-items: center; gap: 8px; max-width: 760px; margin: 18px auto 0; color: var(--text-muted); font-size: 10px; }
 .theme-note svg { color: var(--accent); }
+
+.settings-panel .library-heading { margin-bottom: 22px; }
+.settings-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 760px;
+  margin: 0 auto;
+  padding: 18px;
+  border: 1px solid var(--outline);
+  border-radius: 14px;
+  background: var(--surface);
+  cursor: pointer;
+}
+.settings-option-copy { display: flex; flex-direction: column; gap: 5px; }
+.settings-option-copy strong { color: var(--text-primary); font-size: 12px; font-weight: 570; }
+.settings-option-copy span { color: var(--text-secondary); font-size: 10px; }
+.settings-switch {
+  position: relative;
+  width: 40px;
+  height: 23px;
+  flex: 0 0 auto;
+  margin: 0;
+  appearance: none;
+  border: 1px solid var(--outline);
+  border-radius: 20px;
+  background: var(--surface-raised);
+  cursor: pointer;
+  transition: background .16s ease, border-color .16s ease;
+}
+.settings-switch::after {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  content: "";
+  transition: background .16s ease, transform .16s ease;
+}
+.settings-switch:checked { border-color: var(--accent); background: var(--accent); }
+.settings-switch:checked::after { background: #fff; transform: translateX(17px); }
+.settings-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .error-toast { top: 110px; right: 24px; }
 
